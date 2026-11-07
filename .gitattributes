@@ -1,0 +1,6 @@
+* text=auto
+
+# shell 脚本必须 LF，否则板端 bash 报 "$'\r': command not found"
+*.sh text eol=lf
+*.conf text eol=lf
+*.json text eol=lf

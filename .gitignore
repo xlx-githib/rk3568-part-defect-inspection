@@ -1,0 +1,53 @@
+# ---- 构建产物 ----
+build/
+*.o
+*.a
+*.so
+*.elf
+*.out
+
+# ---- IDE / 编辑器 ----
+.vscode/
+.idea/
+*.swp
+*~
+
+# ---- 运行时产物 ----
+logs/
+shots/
+/data/
+
+# ---- 模型与大文件（模型默认不入库；需要共享时用 Git LFS）----
+*.rknn
+models/*.onnx
+models/*/*.rknn
+
+# ---- 数据集（体积大，放外部存储或 Git LFS）----
+datasets/
+*.mp4
+
+# ---- Python ----
+__pycache__/
+*.pyc
+.venv/
+
+# ---- Qt 构建产物 ----
+host/qt_gui/Makefile*
+host/qt_gui/.qmake.stash
+host/qt_gui/*.pro.user
+host/qt_gui/release/
+host/qt_gui/debug/
+board/qt_gui/*.o
+board/qt_gui/rkqttest
+
+# ---- 临时提取/预览产物 ----
+_*.txt
+_*.py
+*.docx
+*.pdf
+tools/board/*.rgb
+tools/board/*.ppm
+tools/board/*.png
+
+# ---- 私有面试/求职笔记 ----
+_interview/
