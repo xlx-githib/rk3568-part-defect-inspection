@@ -14,10 +14,13 @@
 ## 阶段 0 任务分解（当前）
 
 - [ ] SRS 遗留 8 项修订 → V2.1（见 `srs-review.md`）
-- [ ] HAL 接口契约定稿（`Frame` / `ICameraSource` / `CameraCapability` / 错误码）
-- [ ] `MockBackend`（按固定节奏出帧、校验归还）
+- [x] HAL 接口契约（首版）：`Frame` / `ICameraSource` / `CameraCapability` / `validateParams`
+      —— `src/common/frame.hpp`、`src/capture/icamera_source.hpp`
+- [x] `MockBackend`（按固定节奏出帧、校验归还）—— `src/capture/mock_backend.*`
+- [x] 有界队列、日志基础设施 —— `src/common/block_queue.hpp`、`src/common/log.*`
 - [ ] 离线回放（图片序列 / MP4 → 与在线相同链路）
-- [ ] 有界队列、配置（JSON 分节）、日志基础设施
+- [ ] 配置（JSON 分节，`camera.type` / `camera.v4l2` / `camera.daheng`）
+- [ ] `V4l2Backend`（OV13850 真帧，板端）
 - [ ] OpenCV 学习（并行，见 `study/opencv-roadmap.md`）
 
 ## 待确认事项（阻塞项）

@@ -66,9 +66,35 @@ docs/          架构、需求、源文件地图、开发日志、学习笔记
 
 - [x] 需求规格说明书 V2.0（评审稿）
 - [ ] 需求遗留问题修订（见 `docs/srs-review.md`）
-- [ ] HAL 接口契约定义
-- [ ] Mock 后端 + 离线回放链路
+- [x] HAL 接口契约（首版）
+- [x] Mock 后端 + 帧所有权回归用例
+- [ ] 离线回放链路
+- [ ] V4L2 后端（OV13850 真帧）
 - [ ] 数据集与模型训练
 - [ ] 颜色量化 / 形状量化模块
 - [ ] 板端界面与留档
 - [ ] 大恒后端落地（后续阶段）
+
+## 7. 构建与运行
+
+纯 C++17，无第三方依赖。
+
+Windows（VS2022 自带 CMake）：
+
+```
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+build\Release\pdi_app.exe --frames 90 --fps 30 --size 1280x720
+```
+
+板端（aarch64）：
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j4
+./build/pdi_app
+```
+
+`pdi_app` 目前是阶段 0 的冒烟测试：打印后端能力 → 验证帧所有权（复制共享、最后一个引用才归还）→ 跑生产者/队列/消费者流水线并断言「产出帧数 == 归还帧数」。
+
+常用参数：`--frames N`、`--fps F`、`--size WxH`、`--format gray|nv12|bgr`、`--pool N`（模拟驱动缓冲数）、`--queue N`。
