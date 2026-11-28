@@ -51,9 +51,9 @@ struct CameraParams {
     double gain = 0;
 };
 
-// 校验参数是否被后端支持；不通过时写 err（供界面直接显示）
-bool validateParams(const CameraCapability& cap, const CameraParams& params,
-                    std::string* err);
+// 校验参数是否被后端支持；不通过时写 error_message（供界面直接显示）
+bool validateParams(const CameraCapability& caps, const CameraParams& params,
+                    std::string* error_message);
 
 class ICameraSource {
 public:

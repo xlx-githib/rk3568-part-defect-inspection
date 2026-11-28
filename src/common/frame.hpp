@@ -23,13 +23,13 @@ enum class PixelFormat {
     kBAYERRG8,  // 大恒工业相机常见裸格式，需 ISP/去马赛克
 };
 
-const char* to_string(PixelFormat fmt);
+const char* pixelFormatName(PixelFormat format);
 
 // 单帧字节数（含 stride padding）。NV12 按 3/2 计算，其余按 bpp。
-std::size_t frameBytes(PixelFormat fmt, uint32_t width, uint32_t height);
+std::size_t frameBytes(PixelFormat format, uint32_t width, uint32_t height);
 
 // 像素格式的通道数（NV12/BAYER 返回 0，表示「不能按 bpp 线性访问」）
-int channelCount(PixelFormat fmt);
+int channelCount(PixelFormat format);
 
 struct Frame {
     uint8_t* data = nullptr;      // 首地址（可能来自 mmap，不可 delete）

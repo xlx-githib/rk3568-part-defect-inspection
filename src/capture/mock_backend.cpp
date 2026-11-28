@@ -7,127 +7,128 @@
 
 #include "common/log.hpp"
 
+using namespace std;
+using namespace std::chrono;
+
 namespace pdi {
 namespace {
 
-int64_t nowNs() {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-               std::chrono::steady_clock::now().time_since_epoch())
-        .count();
+int64_t currentTimeNs() {
+    return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
-void sleepUntil(int64_t deadline_ns) {
-    const int64_t now = nowNs();
-    if (deadline_ns > now) {
-        std::this_thread::sleep_for(std::chrono::nanoseconds(deadline_ns - now));
+void waitUntil(int64_t deadline) {
+    const int64_t now = currentTimeNs();
+    if (deadline > now) {
+        this_thread::sleep_for(nanoseconds(deadline - now));
     }
 }
 
 }  // namespace
 
-void MockPool::releaseSlot(int idx) {
-    std::lock_guard<std::mutex> lock(m);
-    if (idx < 0 || idx >= static_cast<int>(slots.size())) return;
-    slots[static_cast<std::size_t>(idx)].busy = false;
-    --inflight;
-    ++released;
+void MockPool::releaseSlot(int slot_index) {
+    lock_guard<mutex> guard(pool_mutex);
+    if (slot_index < 0 || slot_index >= static_cast<int>(slots.size())) return;
+    slots[static_cast<size_t>(slot_index)].in_use = false;
+    --inflight_count;
+    ++released_count;
 }
 
 MockSlotToken::~MockSlotToken() {
-    if (pool && idx >= 0) pool->releaseSlot(idx);
+    if (pool && slot_index >= 0) pool->releaseSlot(slot_index);
 }
 
-MockCameraSource::MockCameraSource(int pool_size) : pool_(std::make_shared<MockPool>()) {
-    const int n = std::max(2, pool_size);
-    pool_->slots.resize(static_cast<std::size_t>(n));
+MockCameraSource::MockCameraSource(int pool_size) : pool(make_shared<MockPool>()) {
+    const int buffer_count = max(2, pool_size);
+    pool->slots.resize(static_cast<size_t>(buffer_count));
 
-    cap_.backend = "mock";
-    cap_.resolutions = {{640, 480}, {1280, 720}, {1920, 1080}};
-    cap_.formats = {PixelFormat::kGRAY8, PixelFormat::kNV12, PixelFormat::kBGR888};
-    cap_.fps = {1.0, 60.0, 1.0};
-    cap_.exposure = {1.0, 10000.0, 1.0};
-    cap_.exposure_unit = "行";
-    cap_.gain = {1.0, 16.0, 0.1};
-    cap_.gain_unit = "倍数";
-    cap_.supports_hw_trigger = false;
-    cap_.supports_roi = false;
-    cap_.note = "合成测试帧，仅用于无相机调试";
+    caps.backend = "mock";
+    caps.resolutions = {{640, 480}, {1280, 720}, {1920, 1080}};
+    caps.formats = {PixelFormat::kGRAY8, PixelFormat::kNV12, PixelFormat::kBGR888};
+    caps.fps = {1.0, 60.0, 1.0};
+    caps.exposure = {1.0, 10000.0, 1.0};
+    caps.exposure_unit = "行";
+    caps.gain = {1.0, 16.0, 0.1};
+    caps.gain_unit = "倍数";
+    caps.supports_hw_trigger = false;
+    caps.supports_roi = false;
+    caps.note = "合成测试帧，仅用于无相机调试";
 }
 
 MockCameraSource::~MockCameraSource() { close(); }
 
-bool MockCameraSource::open(const CameraParams& params, std::string* err) {
-    if (!validateParams(cap_, params, err)) return false;
+bool MockCameraSource::open(const CameraParams& open_params, string* error_message) {
+    if (!validateParams(caps, open_params, error_message)) return false;
 
-    params_ = params;
+    params = open_params;
     switch (params.format) {
         case PixelFormat::kGRAY8:
-        case PixelFormat::kNV12: stride_ = params.width; break;
-        case PixelFormat::kBGR888: stride_ = params.width * 3; break;
+        case PixelFormat::kNV12: stride = params.width; break;
+        case PixelFormat::kBGR888: stride = params.width * 3; break;
         default:
-            if (err) *err = "mock 后端不支持的像素格式";
+            if (error_message) *error_message = "mock 后端不支持的像素格式";
             return false;
     }
-    frame_size_ = static_cast<std::size_t>(stride_) * params.height;
+    frame_size = static_cast<size_t>(stride) * params.height;
 
     {
-        std::lock_guard<std::mutex> lock(pool_->m);
-        for (auto& s : pool_->slots) {
-            s.bytes.assign(frame_size_, 0);
-            s.busy = false;
+        lock_guard<mutex> guard(pool->pool_mutex);
+        for (auto& slot : pool->slots) {
+            slot.bytes.assign(frame_size, 0);
+            slot.in_use = false;
         }
-        pool_->inflight = 0;
-        pool_->peak_inflight = 0;
-        pool_->released = 0;
-        pool_->starved = 0;
+        pool->inflight_count = 0;
+        pool->peak_inflight_count = 0;
+        pool->released_count = 0;
+        pool->starved_count = 0;
     }
 
-    opened_ = true;
-    next_deadline_ns_ = 0;
-    next_frame_id_ = 0;
-    produced_ = 0;
+    opened = true;
+    next_deadline = 0;
+    next_frame_id = 0;
+    produced_count = 0;
 
     PDI_LOGI("mock", "open %ux%u %s stride=%u framesize=%.2fMB pool=%zu", params.width,
-             params.height, to_string(params.format), stride_,
-             frame_size_ / 1024.0 / 1024.0, pool_->slots.size());
+             params.height, pixelFormatName(params.format), stride,
+             frame_size / 1024.0 / 1024.0, pool->slots.size());
     return true;
 }
 
-bool MockCameraSource::fillPattern(int idx, uint64_t frame_id) {
-    auto& slot = pool_->slots[static_cast<std::size_t>(idx)];
-    auto& buf = slot.bytes;
-    if (buf.size() < frame_size_) return false;
+bool MockCameraSource::fillPattern(int slot_index, uint64_t frame_id) {
+    auto& buffer = pool->slots[static_cast<size_t>(slot_index)].bytes;
+    if (buffer.size() < frame_size) return false;
 
-    const uint32_t w = params_.width;
-    const uint32_t h = params_.height;
+    const uint32_t column_count = max<uint32_t>(1, params.width);
+    const uint32_t row_count = params.height;
     const uint32_t shift = static_cast<uint32_t>(frame_id * 4);
+    const uint32_t band_width = max<uint32_t>(1, column_count / 16);
 
-    if (params_.format == PixelFormat::kGRAY8 || params_.format == PixelFormat::kNV12) {
-        // 灰阶渐变 + 一条随帧号移动的亮带（拿来验证「看到的是不是新帧」）
-        for (uint32_t y = 0; y < h; ++y) {
-            uint8_t* row = buf.data() + static_cast<std::size_t>(y) * stride_;
-            const uint32_t base = (y * 3) & 0xFF;
-            for (uint32_t x = 0; x < w; ++x) {
-                const uint32_t band = (x + shift) % (w ? w : 1);
-                const uint8_t v = static_cast<uint8_t>(
-                    (base + (band < w / 16 ? 180 : 40)) & 0xFF);
-                row[x] = v;
+    // 灰阶渐变 + 一条随帧号横向移动的亮带：用来肉眼确认「拿到的是不是新帧」
+    if (params.format == PixelFormat::kGRAY8 || params.format == PixelFormat::kNV12) {
+        for (uint32_t row = 0; row < row_count; ++row) {
+            uint8_t* row_data = buffer.data() + static_cast<size_t>(row) * stride;
+            const uint32_t base = (row * 3) & 0xFF;
+            for (uint32_t column = 0; column < column_count; ++column) {
+                const uint32_t position = (column + shift) % column_count;
+                row_data[column] =
+                    static_cast<uint8_t>((base + (position < band_width ? 180 : 40)) & 0xFF);
             }
         }
-        if (params_.format == PixelFormat::kNV12) {
+        if (params.format == PixelFormat::kNV12) {
             // UV 平面填中性 128，避免下游当彩色帧解析时出现诡异色斑
-            uint8_t* uv = buf.data() + static_cast<std::size_t>(stride_) * h;
-            std::memset(uv, 128, frame_size_ - static_cast<std::size_t>(stride_) * h);
+            uint8_t* uv_plane =
+                buffer.data() + static_cast<size_t>(stride) * row_count;
+            memset(uv_plane, 128, frame_size - static_cast<size_t>(stride) * row_count);
         }
     } else {  // BGR888
-        for (uint32_t y = 0; y < h; ++y) {
-            uint8_t* row = buf.data() + static_cast<std::size_t>(y) * stride_;
-            for (uint32_t x = 0; x < w; ++x) {
-                const uint32_t band = (x + shift) % (w ? w : 1);
-                const uint8_t v = static_cast<uint8_t>(((y * 3) & 0xFF));
-                row[x * 3 + 0] = (band < w / 16) ? 60 : v;
-                row[x * 3 + 1] = v;
-                row[x * 3 + 2] = (band < w / 16) ? 200 : 90;
+        for (uint32_t row = 0; row < row_count; ++row) {
+            uint8_t* row_data = buffer.data() + static_cast<size_t>(row) * stride;
+            for (uint32_t column = 0; column < column_count; ++column) {
+                const uint32_t position = (column + shift) % column_count;
+                const uint8_t value = static_cast<uint8_t>((row * 3) & 0xFF);
+                row_data[column * 3 + 0] = (position < band_width) ? 60 : value;
+                row_data[column * 3 + 1] = value;
+                row_data[column * 3 + 2] = (position < band_width) ? 200 : 90;
             }
         }
     }
@@ -135,80 +136,83 @@ bool MockCameraSource::fillPattern(int idx, uint64_t frame_id) {
 }
 
 bool MockCameraSource::getFrame(Frame& out, int timeout_ms) {
-    if (!opened_) return false;
-    if (params_.fps <= 0.0) return false;
+    if (!opened || params.fps <= 0.0) return false;
 
-    const int64_t period_ns = static_cast<int64_t>(1e9 / params_.fps);
-    const int64_t now = nowNs();
-    if (next_deadline_ns_ == 0) next_deadline_ns_ = now;
+    const int64_t frame_period = static_cast<int64_t>(1e9 / params.fps);
+    const int64_t now = currentTimeNs();
+    if (next_deadline == 0) next_deadline = now;
 
     // 下一帧还没到，且超出本次调用的等待预算 → 视为超时
-    if (next_deadline_ns_ - now > static_cast<int64_t>(timeout_ms) * 1000000LL) {
+    if (next_deadline - now > static_cast<int64_t>(timeout_ms) * 1000000LL) {
         return false;
     }
-    sleepUntil(next_deadline_ns_);
-    next_deadline_ns_ += period_ns;
+    waitUntil(next_deadline);
+    next_deadline += frame_period;
 
-    int idx = -1;
+    // 借一块空闲缓冲（对应真实驱动的 DQBUF）
+    int slot_index = -1;
     {
-        std::lock_guard<std::mutex> lock(pool_->m);
-        for (std::size_t i = 0; i < pool_->slots.size(); ++i) {
-            if (!pool_->slots[i].busy) {
-                pool_->slots[i].busy = true;
-                idx = static_cast<int>(i);
-                ++pool_->inflight;
-                pool_->peak_inflight = std::max(pool_->peak_inflight, pool_->inflight);
+        lock_guard<mutex> guard(pool->pool_mutex);
+        for (size_t index = 0; index < pool->slots.size(); ++index) {
+            if (!pool->slots[index].in_use) {
+                pool->slots[index].in_use = true;
+                slot_index = static_cast<int>(index);
+                ++pool->inflight_count;
+                pool->peak_inflight_count =
+                    max(pool->peak_inflight_count, pool->inflight_count);
                 break;
             }
         }
-        if (idx < 0) {
-            ++pool_->starved;
+        if (slot_index < 0) {
+            ++pool->starved_count;   // 一个空闲缓冲都没有 = 驱动那边拿不到新帧
             return false;
         }
     }
 
-    const uint64_t frame_id = next_frame_id_++;
+    const uint64_t current_frame_id = next_frame_id++;
 
-    auto token = std::make_shared<MockSlotToken>();
-    token->pool = pool_;
-    token->idx = idx;
+    auto ownership = make_shared<MockSlotToken>();
+    ownership->pool = pool;
+    ownership->slot_index = slot_index;
 
-    out.data = pool_->slots[static_cast<std::size_t>(idx)].bytes.data();
-    out.width = params_.width;
-    out.height = params_.height;
-    out.stride = stride_;
-    out.format = params_.format;
-    out.timestamp_ns = nowNs();
-    out.frame_id = frame_id;
-    out.owner = token;   // 归还有 token 负责
+    out.data = pool->slots[static_cast<size_t>(slot_index)].bytes.data();
+    out.width = params.width;
+    out.height = params.height;
+    out.stride = stride;
+    out.format = params.format;
+    out.timestamp_ns = currentTimeNs();
+    out.frame_id = current_frame_id;
+    out.owner = ownership;   // 归还由这个令牌负责
 
-    if (!fillPattern(idx, frame_id)) {
-        out.reset();  // 填充失败也必须归还，否则这块缓冲永远回不到池里
+    if (!fillPattern(slot_index, current_frame_id)) {
+        out.reset();   // 填充失败也必须归还，否则这块缓冲永远回不到池里
         return false;
     }
 
-    ++produced_;
+    ++produced_count;
     return true;
 }
 
 void MockCameraSource::close() {
-    if (!opened_) return;
-    opened_ = false;
+    if (!opened) return;
+    opened = false;
+    lock_guard<mutex> guard(pool->pool_mutex);
     PDI_LOGI("mock", "close: produced=%llu released=%llu starved=%llu peak_inflight=%d",
-             static_cast<unsigned long long>(produced_),
-             static_cast<unsigned long long>(pool_->released),
-             static_cast<unsigned long long>(pool_->starved), pool_->peak_inflight);
+             static_cast<unsigned long long>(produced_count),
+             static_cast<unsigned long long>(pool->released_count),
+             static_cast<unsigned long long>(pool->starved_count),
+             pool->peak_inflight_count);
 }
 
 MockCameraSource::Stats MockCameraSource::stats() const {
-    std::lock_guard<std::mutex> lock(pool_->m);
-    Stats s;
-    s.produced = produced_;
-    s.released = pool_->released;
-    s.starved = pool_->starved;
-    s.peak_inflight = pool_->peak_inflight;
-    s.pool_size = pool_->slots.size();
-    return s;
+    lock_guard<mutex> guard(pool->pool_mutex);
+    Stats result;
+    result.produced = produced_count;
+    result.released = pool->released_count;
+    result.starved = pool->starved_count;
+    result.peak_inflight = pool->peak_inflight_count;
+    result.pool_size = pool->slots.size();
+    return result;
 }
 
 }  // namespace pdi

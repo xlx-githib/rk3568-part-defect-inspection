@@ -16,23 +16,23 @@ namespace pdi {
 // 模拟驱动的缓冲池。真实后端里这里是 mmap 出来的 src buffers。
 struct MockPool {
     struct Slot {
-        std::vector<uint8_t> bytes;
-        bool busy = false;
+        std::vector<uint8_t> bytes;    // 这块缓冲的像素数据
+        bool in_use = false;           // 已借出期间，驱动不能覆盖它
     };
     std::vector<Slot> slots;
-    std::mutex m;
-    std::uint64_t released = 0;
-    std::uint64_t starved = 0;      // 没有空闲缓冲的次数（= DMA 饥饿）
-    int inflight = 0;               // 当前借出未归还的帧数
-    int peak_inflight = 0;
+    std::mutex pool_mutex;             // 保护下面所有字段
+    std::uint64_t released_count = 0;  // 已归还次数
+    std::uint64_t starved_count = 0;   // 无空闲缓冲的次数（= DMA 饥饿）
+    int inflight_count = 0;            // 当前借出未归还的帧数
+    int peak_inflight_count = 0;       // 历史峰值
 
-    void releaseSlot(int idx);
+    void releaseSlot(int slot_index);
 };
 
 // 每个 Frame 携带一个 token，引用计数归零时析构 → 归还缓冲
 struct MockSlotToken {
     std::shared_ptr<MockPool> pool;
-    int idx = -1;
+    int slot_index = -1;
     ~MockSlotToken();
 };
 
@@ -50,25 +50,25 @@ public:
     explicit MockCameraSource(int pool_size = 6);
     ~MockCameraSource() override;
 
-    bool open(const CameraParams& params, std::string* err) override;
+    bool open(const CameraParams& params, std::string* error_message) override;
     bool getFrame(Frame& out, int timeout_ms = 1000) override;
     void close() override;
-    const CameraCapability& capability() const override { return cap_; }
+    const CameraCapability& capability() const override { return caps; }
 
     Stats stats() const;
 
 private:
-    bool fillPattern(int idx, uint64_t frame_id);
+    bool fillPattern(int slot_index, uint64_t frame_id);
 
-    std::shared_ptr<MockPool> pool_;
-    CameraCapability cap_;
-    CameraParams params_;
-    bool opened_ = false;
-    uint32_t stride_ = 0;
-    std::size_t frame_size_ = 0;
-    uint64_t next_frame_id_ = 0;
-    int64_t next_deadline_ns_ = 0;
-    std::uint64_t produced_ = 0;
+    std::shared_ptr<MockPool> pool;
+    CameraCapability caps;
+    CameraParams params;
+    bool opened = false;
+    uint32_t stride = 0;
+    std::size_t frame_size = 0;
+    uint64_t next_frame_id = 0;
+    int64_t next_deadline = 0;         // 下一帧应产出的时刻（steady_clock 纳秒）
+    std::uint64_t produced_count = 0;
 };
 
 }  // namespace pdi

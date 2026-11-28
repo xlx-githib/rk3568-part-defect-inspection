@@ -52,9 +52,9 @@ docs/          架构、需求、源文件地图、开发日志、学习笔记
 |---|---|
 | `docs/plan.md` | 阶段计划、当前进度、待办 |
 | `docs/srs-review.md` | 需求 V2.0 的评审结论与遗留待改项 |
+| `docs/architecture.md` | 代码风格约定、分层与依赖方向、线程模型（待补） |
 | `docs/study/opencv-roadmap.md` | OpenCV 学习路线（3 周）与必学 API 对照表 |
 | `docs/devlog/` | 每日真实进度与踩坑记录 |
-| `docs/architecture.md` | 线程模型、帧数据流、状态机（待补） |
 | `docs/source-map.md` | 关键文件与函数行号索引（待补） |
 
 ## 5. 关联仓库
