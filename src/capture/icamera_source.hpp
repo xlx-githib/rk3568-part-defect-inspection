@@ -51,6 +51,10 @@ struct CameraParams {
     double exposure = 0;
     double gain = 0;
     int buffer_count = 6;    // 驱动缓冲数（SRS：>= 最慢链路深度 + 2）
+    // 图像翻转：模组倒装时必须开，否则画面上下颠倒。
+    // 由后端用 sensor 寄存器实现（V4L2 的 HFLIP/VFLIP 控制），不额外拷贝像素。
+    bool flip_horizontal = false;
+    bool flip_vertical = false;
 };
 
 // 校验参数是否被后端支持；不通过时写 error_message（供界面直接显示）

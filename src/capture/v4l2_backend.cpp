@@ -424,6 +424,22 @@ void V4l2Backend::applyControls(int fd, const CameraParams& open_params) {
     };
     setControl(V4L2_CID_EXPOSURE, open_params.exposure, "曝光");
     setControl(V4L2_CID_GAIN, open_params.gain, "增益");
+
+    // 翻转：模组倒装（IMX415 就会，OV13850 视具体模组而定）时开这个，
+    // 由 sensor 自己出正像，上层不需要再 memcpy 一遍
+    auto setFlip = [fd](uint32_t id, bool enabled, const char* label) {
+        v4l2_control control{};
+        control.id = id;
+        control.value = enabled ? 1 : 0;
+        if (xioctl(fd, VIDIOC_S_CTRL, &control) < 0) {
+            PDI_LOGW("v4l2", "设置%s %s 失败：%s（该驱动可能未暴露此控制项）", label,
+                     enabled ? "开" : "关", strerror(errno));
+        } else if (enabled) {
+            PDI_LOGI("v4l2", "已开启%s", label);
+        }
+    };
+    setFlip(V4L2_CID_HFLIP, open_params.flip_horizontal, "水平翻转");
+    setFlip(V4L2_CID_VFLIP, open_params.flip_vertical, "垂直翻转");
 }
 
 bool V4l2Backend::getFrame(Frame& out, int timeout_ms) {

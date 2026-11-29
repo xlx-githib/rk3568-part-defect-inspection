@@ -56,6 +56,8 @@ struct Options {
     uint32_t height = 720;
     PixelFormat format = PixelFormat::kGRAY8;
     int dump_frames = 0;            // >0 时把前 N 帧的灰度图存成 PGM
+    bool flip_horizontal = false;   // 模组倒装时开
+    bool flip_vertical = false;
     bool consumer_fast = false;     // 默认让消费者慢一点，制造丢帧，观察 drop-oldest
 };
 
@@ -84,6 +86,8 @@ CameraParams makeParams(const Options& options) {
     params.format = options.format;
     params.fps = options.fps;
     params.buffer_count = options.pool;
+    params.flip_horizontal = options.flip_horizontal;
+    params.flip_vertical = options.flip_vertical;
     return params;
 }
 
@@ -106,11 +110,12 @@ void usage() {
     printf(
         "用法: pdi_app [--backend mock|v4l2] [--device /dev/videoX]\n"
         "              [--frames N] [--fps F] [--size WxH] [--format gray|nv12|bgr]\n"
-        "              [--pool N] [--queue N] [--dump N] [--fast]\n"
+        "              [--pool N] [--queue N] [--dump N] [--flip none|h|v|both] [--fast]\n"
         "\n"
         "  --backend  mock=合成帧（默认，无需相机） v4l2=真实摄像头（仅 Linux）\n"
         "  --pool     驱动缓冲个数（v4l2）/ 模拟缓冲池大小（mock）\n"
-        "  --dump     把前 N 帧的亮度图写成 PGM，用于确认画面是否正常\n");
+        "  --dump     把前 N 帧的亮度图写成 PGM，用于确认画面是否正常\n"
+        "  --flip     图像翻转：模组倒装时用（h=左右 v=上下 both=180°）\n");
 }
 
 bool parseArgs(int argc, char** argv, Options* options) {
@@ -144,6 +149,24 @@ bool parseArgs(int argc, char** argv, Options* options) {
             options->queue = stoi(takeValue("--queue"));
         } else if (name == "--dump") {
             options->dump_frames = stoi(takeValue("--dump"));
+        } else if (name == "--flip") {
+            const string value = takeValue("--flip");
+            if (value == "none") {
+                options->flip_horizontal = false;
+                options->flip_vertical = false;
+            } else if (value == "h") {
+                options->flip_horizontal = true;
+                options->flip_vertical = false;
+            } else if (value == "v") {
+                options->flip_horizontal = false;
+                options->flip_vertical = true;
+            } else if (value == "both") {
+                options->flip_horizontal = true;
+                options->flip_vertical = true;
+            } else {
+                printf("--flip 只接受 none|h|v|both\n");
+                return false;
+            }
         } else if (name == "--fast") {
             options->consumer_fast = true;
         } else if (name == "-h" || name == "--help") {
