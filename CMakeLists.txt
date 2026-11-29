@@ -12,6 +12,8 @@ endif()
 # 源码里有中文注释与中文字符串，MSVC 必须显式指定 UTF-8
 if(MSVC)
     add_compile_options(/utf-8 /W4)
+    # 统一用 C 的 stdio（板端 g++ 上 fopen 没有问题），关掉 MSVC 的安全警告
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 else()
     add_compile_options(-Wall -Wextra)
 endif()

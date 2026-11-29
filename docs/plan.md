@@ -20,7 +20,7 @@
 - [x] 有界队列、日志基础设施 —— `src/common/block_queue.hpp`、`src/common/log.*`
 - [ ] 离线回放（图片序列 / MP4 → 与在线相同链路）
 - [ ] 配置（JSON 分节，`camera.type` / `camera.v4l2` / `camera.daheng`）
-- [ ] `V4l2Backend`（OV13850 真帧，板端）
+- [ ] `V4l2Backend`（OV13850 真帧，板端）—— 代码已写，**待板端编译验证**
 - [ ] OpenCV 学习（并行，见 `study/opencv-roadmap.md`）
 
 ## 待确认事项（阻塞项）

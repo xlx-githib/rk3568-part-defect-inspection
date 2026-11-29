@@ -21,7 +21,6 @@ const char* levelText(LogLevel level) {
     return "?";
 }
 
-// 放在匿名命名空间里，别的文件根本看不见，所以不需要 g_ 前缀来"防重名"
 mutex log_mutex;
 
 }  // namespace

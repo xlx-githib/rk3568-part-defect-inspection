@@ -38,14 +38,6 @@ struct MockSlotToken {
 
 class MockCameraSource : public ICameraSource {
 public:
-    struct Stats {
-        std::uint64_t produced = 0;
-        std::uint64_t released = 0;
-        std::uint64_t starved = 0;
-        int peak_inflight = 0;
-        std::size_t pool_size = 0;
-    };
-
     // pool_size 模拟驱动缓冲个数（SRS 要求 >= 最慢链路深度 + 2）
     explicit MockCameraSource(int pool_size = 6);
     ~MockCameraSource() override;
@@ -55,7 +47,7 @@ public:
     void close() override;
     const CameraCapability& capability() const override { return caps; }
 
-    Stats stats() const;
+    CameraStats stats() const override;
 
 private:
     bool fillPattern(int slot_index, uint64_t frame_id);

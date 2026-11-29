@@ -204,9 +204,9 @@ void MockCameraSource::close() {
              pool->peak_inflight_count);
 }
 
-MockCameraSource::Stats MockCameraSource::stats() const {
+CameraStats MockCameraSource::stats() const {
     lock_guard<mutex> guard(pool->pool_mutex);
-    Stats result;
+    CameraStats result;
     result.produced = produced_count;
     result.released = pool->released_count;
     result.starved = pool->starved_count;

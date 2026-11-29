@@ -43,24 +43,37 @@ struct CameraCapability {
 
 // 打开参数：配置 + 能力校验后的结果
 struct CameraParams {
+    std::string device;      // 后端专属设备标识：V4L2 用 /dev/videoX，大恒用相机序列号
     uint32_t width = 0;
     uint32_t height = 0;
     PixelFormat format = PixelFormat::kUnknown;
     double fps = 0;
     double exposure = 0;
     double gain = 0;
+    int buffer_count = 6;    // 驱动缓冲数（SRS：>= 最慢链路深度 + 2）
 };
 
 // 校验参数是否被后端支持；不通过时写 error_message（供界面直接显示）
 bool validateParams(const CameraCapability& caps, const CameraParams& params,
                     std::string* error_message);
 
+// 运行期统计。各后端都要能填这份数据，
+// 回归用例靠它断言「产出帧数 == 归还帧数」（= 没有漏归还）。
+struct CameraStats {
+    std::uint64_t produced = 0;    // 后端已产出的帧数
+    std::uint64_t released = 0;    // 已归还驱动的次数
+    std::uint64_t starved = 0;     // 无空闲缓冲 / 归还失败等异常次数
+    int peak_inflight = 0;         // 峰值借出帧数
+    std::size_t pool_size = 0;     // 驱动缓冲个数
+    std::uint64_t timeouts = 0;    // 取帧超时次数
+};
+
 class ICameraSource {
 public:
     virtual ~ICameraSource() = default;
 
-    // 打开设备并按 params 配置。失败返回 false 并写 err。
-    virtual bool open(const CameraParams& params, std::string* err) = 0;
+    // 打开设备并按 params 配置。失败返回 false 并写 error_message。
+    virtual bool open(const CameraParams& params, std::string* error_message) = 0;
 
     // 取一帧。成功时 out 持有缓冲，用完 reset() 或析构即归还。
     // 超时/无空闲缓冲返回 false（调用方决定是否重连）。
@@ -69,6 +82,8 @@ public:
     virtual void close() = 0;
 
     virtual const CameraCapability& capability() const = 0;
+
+    virtual CameraStats stats() const = 0;
 
     // 后端标识，用于日志与配置分节（camera.type 必须与之一致）
     const std::string& name() const { return capability().backend; }

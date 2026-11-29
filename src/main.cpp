@@ -11,17 +11,26 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <direct.h>
+#else
+#include <sys/stat.h>
 #endif
 
+#include "capture/icamera_source.hpp"
 #include "capture/mock_backend.hpp"
 #include "common/block_queue.hpp"
 #include "common/frame.hpp"
 #include "common/log.hpp"
+
+#if defined(PDI_HAS_V4L2)
+#include "capture/v4l2_backend.hpp"
+#endif
 
 using namespace std;
 using namespace std::chrono;
@@ -32,10 +41,13 @@ using pdi::BlockQueue;
 using pdi::CameraCapability;
 using pdi::CameraParams;
 using pdi::Frame;
+using pdi::ICameraSource;
 using pdi::MockCameraSource;
 using pdi::PixelFormat;
 
 struct Options {
+    string backend = "mock";        // mock | v4l2
+    string device = "/dev/video0";  // 仅 v4l2 使用
     int frames = 120;
     int pool = 6;
     int queue = 3;
@@ -43,8 +55,37 @@ struct Options {
     uint32_t width = 1280;
     uint32_t height = 720;
     PixelFormat format = PixelFormat::kGRAY8;
-    bool consumer_fast = false;  // 默认让消费者慢一点，制造丢帧，观察 drop-oldest
+    int dump_frames = 0;            // >0 时把前 N 帧的灰度图存成 PGM
+    bool consumer_fast = false;     // 默认让消费者慢一点，制造丢帧，观察 drop-oldest
 };
+
+// 按名字创建后端。换相机只在这里加一个分支
+unique_ptr<ICameraSource> createCamera(const Options& options) {
+    if (options.backend == "mock") {
+        return make_unique<MockCameraSource>(options.pool);
+    }
+    if (options.backend == "v4l2") {
+#if defined(PDI_HAS_V4L2)
+        return make_unique<pdi::V4l2Backend>(options.pool);
+#else
+        PDI_LOGE("main", "当前平台未编译 V4L2 后端（V4L2 只在 Linux 上可用）");
+        return nullptr;
+#endif
+    }
+    PDI_LOGE("main", "未知后端: %s（可选 mock / v4l2）", options.backend.c_str());
+    return nullptr;
+}
+
+CameraParams makeParams(const Options& options) {
+    CameraParams params;
+    params.device = options.device;
+    params.width = options.width;
+    params.height = options.height;
+    params.format = options.format;
+    params.fps = options.fps;
+    params.buffer_count = options.pool;
+    return params;
+}
 
 bool parseSize(const string& text, uint32_t* width, uint32_t* height) {
     const auto separator = text.find('x');
@@ -63,8 +104,13 @@ PixelFormat parseFormat(const string& text) {
 
 void usage() {
     printf(
-        "用法: pdi_app [--frames N] [--fps F] [--size WxH]\n"
-        "              [--format gray|nv12|bgr] [--pool N] [--queue N] [--fast]\n");
+        "用法: pdi_app [--backend mock|v4l2] [--device /dev/videoX]\n"
+        "              [--frames N] [--fps F] [--size WxH] [--format gray|nv12|bgr]\n"
+        "              [--pool N] [--queue N] [--dump N] [--fast]\n"
+        "\n"
+        "  --backend  mock=合成帧（默认，无需相机） v4l2=真实摄像头（仅 Linux）\n"
+        "  --pool     驱动缓冲个数（v4l2）/ 模拟缓冲池大小（mock）\n"
+        "  --dump     把前 N 帧的亮度图写成 PGM，用于确认画面是否正常\n");
 }
 
 bool parseArgs(int argc, char** argv, Options* options) {
@@ -77,7 +123,11 @@ bool parseArgs(int argc, char** argv, Options* options) {
             }
             return argv[++index];
         };
-        if (name == "--frames") {
+        if (name == "--backend") {
+            options->backend = takeValue("--backend");
+        } else if (name == "--device") {
+            options->device = takeValue("--device");
+        } else if (name == "--frames") {
             options->frames = stoi(takeValue("--frames"));
         } else if (name == "--fps") {
             options->fps = stod(takeValue("--fps"));
@@ -92,6 +142,8 @@ bool parseArgs(int argc, char** argv, Options* options) {
             options->pool = stoi(takeValue("--pool"));
         } else if (name == "--queue") {
             options->queue = stoi(takeValue("--queue"));
+        } else if (name == "--dump") {
+            options->dump_frames = stoi(takeValue("--dump"));
         } else if (name == "--fast") {
             options->consumer_fast = true;
         } else if (name == "-h" || name == "--help") {
@@ -125,19 +177,43 @@ void dumpCapability(const CameraCapability& caps) {
            caps.supports_roi ? "支持" : "不支持");
 }
 
+// 把帧的亮度平面写成 PGM（P5 二进制灰度），不依赖任何图像库
+bool dumpGrayPgm(const Frame& frame, int index) {
+    if (!frame.valid()) return false;
+    if (frame.format != PixelFormat::kGRAY8 && frame.format != PixelFormat::kNV12) {
+        PDI_LOGW("dump", "只支持 GRAY8/NV12 存 PGM，当前是 %s",
+                 pdi::pixelFormatName(frame.format));
+        return false;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), "shots/frame_%04d.pgm", index);
+    FILE* file = fopen(path, "wb");
+    if (!file) {
+        PDI_LOGW("dump", "无法写入 %s", path);
+        return false;
+    }
+    fprintf(file, "P5\n%u %u\n255\n", frame.width, frame.height);
+    for (uint32_t row = 0; row < frame.height; ++row) {
+        fwrite(frame.data + static_cast<size_t>(row) * frame.stride, 1, frame.width, file);
+    }
+    fclose(file);
+    return true;
+}
+
+void ensureDumpDirectory() {
+#if defined(_WIN32)
+    _mkdir("shots");
+#else
+    mkdir("shots", 0755);
+#endif
+}
+
 // 用例 1：帧所有权 / 引用计数
-int testOwnership(const Options& options) {
+int testOwnership(ICameraSource& camera, const Options& options) {
     PDI_LOGI("test", "=== 用例 1：帧所有权 ===");
 
-    MockCameraSource camera(options.pool);
-    CameraParams params;
-    params.width = options.width;
-    params.height = options.height;
-    params.format = options.format;
-    params.fps = options.fps;
-
     string error_message;
-    if (!camera.open(params, &error_message)) {
+    if (!camera.open(makeParams(options), &error_message)) {
         PDI_LOGE("test", "open 失败: %s", error_message.c_str());
         return 1;
     }
@@ -184,26 +260,22 @@ int testOwnership(const Options& options) {
         }
     }
 
+    camera.close();
     PDI_LOGI("test", "用例 1 %s", failures == 0 ? "通过" : "失败");
     return failures == 0 ? 0 : 1;
 }
 
 // 用例 2：生产者 → 有界队列 → 消费者，检查丢弃与归还
-int testPipeline(const Options& options) {
+int testPipeline(ICameraSource& camera, const Options& options) {
     PDI_LOGI("test", "=== 用例 2：流水线 ===");
 
-    MockCameraSource camera(options.pool);
-    CameraParams params;
-    params.width = options.width;
-    params.height = options.height;
-    params.format = options.format;
-    params.fps = options.fps;
-
     string error_message;
-    if (!camera.open(params, &error_message)) {
+    if (!camera.open(makeParams(options), &error_message)) {
         PDI_LOGE("test", "open 失败: %s", error_message.c_str());
         return 1;
     }
+
+    if (options.dump_frames > 0) ensureDumpDirectory();
 
     BlockQueue<Frame> frame_queue(static_cast<size_t>(options.queue));
     atomic<bool> still_producing{true};
@@ -227,11 +299,16 @@ int testPipeline(const Options& options) {
     });
 
     const auto start_time = steady_clock::now();
+    int dumped = 0;
     thread consumer([&] {
         while (still_producing.load() || frame_queue.size() > 0) {
             Frame frame;
             if (!frame_queue.pop(frame, 100)) continue;
             ++consumed_count;
+            // 存几张图，用来肉眼确认画面不是全黑/花屏
+            if (options.dump_frames > 0 && dumped < options.dump_frames) {
+                if (dumpGrayPgm(frame, dumped)) ++dumped;
+            }
             // 模拟下游分析耗时：默认比采集慢 50%，好让队列溢出
             if (!options.consumer_fast) {
                 this_thread::sleep_for(microseconds(frame_period_us * 3 / 2));
@@ -255,9 +332,12 @@ int testPipeline(const Options& options) {
     printf("消费者处理 %d 帧，耗时 %lld ms，平均 %.1f fps\n", consumed_count.load(),
            static_cast<long long>(elapsed_ms),
            elapsed_ms > 0 ? consumed_count.load() * 1000.0 / elapsed_ms : 0.0);
-    printf("缓冲池 %zu，峰值借出 %d，归还 %llu，DMA 饥饿 %llu\n", stats.pool_size,
-           stats.peak_inflight, static_cast<unsigned long long>(stats.released),
-           static_cast<unsigned long long>(stats.starved));
+    printf("缓冲池 %zu，峰值借出 %d，归还 %llu，异常 %llu，超时 %llu\n",
+           stats.pool_size, stats.peak_inflight,
+           static_cast<unsigned long long>(stats.released),
+           static_cast<unsigned long long>(stats.starved),
+           static_cast<unsigned long long>(stats.timeouts));
+    if (dumped > 0) printf("已存图 %d 张到 shots/（PGM，可用 GIMP/IrfanView 打开）\n", dumped);
 
     int failures = 0;
     if (stats.released != stats.produced) {
@@ -298,12 +378,21 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    MockCameraSource probe(options.pool);
-    dumpCapability(probe.capability());
+    auto camera = createCamera(options);
+    if (!camera) return 2;
+
+    // 先打开一次，把真实能力查出来（v4l2 的能力只有打开设备后才知道）
+    string error_message;
+    if (!camera->open(makeParams(options), &error_message)) {
+        PDI_LOGE("main", "打开后端失败: %s", error_message.c_str());
+        return 1;
+    }
+    dumpCapability(camera->capability());
+    camera->close();
 
     int result = 0;
-    result |= testOwnership(options);
-    result |= testPipeline(options);
+    result |= testOwnership(*camera, options);
+    result |= testPipeline(*camera, options);
 
     printf("\n%s\n", result == 0 ? "全部通过" : "存在失败项");
     return result;
