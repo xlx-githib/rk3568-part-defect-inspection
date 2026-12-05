@@ -92,6 +92,9 @@ struct V4l2Device {
     mutex queue_mutex;
     atomic<uint64_t> requeued{0};
     atomic<uint64_t> queue_failures{0};
+    // 在途帧计数：DQBUF 成功 +1，归还驱动 -1。用于断言「同时借出不超过池大小」
+    atomic<int> inflight{0};
+    atomic<int> peak_inflight{0};
 
     ~V4l2Device() { shutdown(); }
 
@@ -144,7 +147,11 @@ struct V4l2FrameToken {
     shared_ptr<V4l2Device> device;
     int buffer_index = -1;
     ~V4l2FrameToken() {
-        if (device && buffer_index >= 0) device->queueBuffer(buffer_index);
+        if (device && buffer_index >= 0) {
+            device->queueBuffer(buffer_index);
+            // 该缓冲已还给驱动，在途计数减一（初始 QBUF 不走这个路径）
+            device->inflight.fetch_sub(1);
+        }
     }
 };
 
@@ -293,6 +300,9 @@ bool V4l2Backend::open(const CameraParams& open_params, string* error_message) {
             return reject("初始 QBUF 失败");
         }
     }
+    // 初始入队属于「准备工作」，不是上层归还；计进去会让 released 从一开始就等于
+    // 池大小，破坏「产出 == 归还」这一不变量。这里清零，只统计上层真正归还的次数。
+    new_device->requeued.store(0);
 
     // ---- 5. 开始取流 ----
     uint32_t stream_type = new_device->bufferType();
@@ -541,6 +551,14 @@ bool V4l2Backend::getFrame(Frame& out, int timeout_ms) {
     out.frame_id = next_frame_id++;
     out.owner = token;   // 这块缓冲的归还由令牌负责
 
+    // 在途帧计数（含 peak），供回归用例断言「同时借出不超过池大小」
+    const int now_inflight = device->inflight.fetch_add(1) + 1;
+    int observed_peak = device->peak_inflight.load();
+    while (now_inflight > observed_peak &&
+           !device->peak_inflight.compare_exchange_weak(observed_peak, now_inflight)) {
+        // 竞争失败时 observed_peak 已被刷新，循环重试
+    }
+
     dequeued_count.fetch_add(1);
     return true;
 }
@@ -559,6 +577,7 @@ CameraStats V4l2Backend::stats() const {
         result.released = device->requeued.load();
         result.starved = device->queue_failures.load();
         result.pool_size = device->buffers.size();
+        result.peak_inflight = device->peak_inflight.load();
     }
     return result;
 }
