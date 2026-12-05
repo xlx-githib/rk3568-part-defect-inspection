@@ -20,13 +20,18 @@
 - [x] 有界队列、日志基础设施 —— `src/common/block_queue.hpp`、`src/common/log.*`
 - [ ] 离线回放（图片序列 / MP4 → 与在线相同链路）
 - [ ] 配置（JSON 分节，`camera.type` / `camera.v4l2` / `camera.daheng`）
-- [ ] `V4l2Backend`（OV13850 真帧，板端）—— 代码已写，**待板端编译验证**
-- [ ] OpenCV 学习（并行，见 `study/opencv-roadmap.md`）
+- [x] `V4l2Backend`（OV13850 真帧，板端）—— **2026-12-05 板端实测通过**：1280x720 NV12，取帧 20/归还 30、峰值借出 5（池 6）、异常 0，图像质量与 `v4l2-ctl` 参考帧一致
+- [x] OpenCV 学习（用户已掌握基础）
 
 ## 待确认事项（阻塞项）
 
-1. **Galaxy SDK 是否有 aarch64 Linux 版本** —— 决定大恒后端落地路线（Galaxy / Aravis）。可向厂商技术支持发邮件确认，越早越好。
-2. **正点原子镜像 `/data` 分区实际大小与挂载点** —— 影响留档目录与水位策略（`df -h` 实测）。
+1. ~~**Galaxy SDK 是否有 aarch64 Linux 版本**~~ —— ✅ **已确认：有 aarch64 版本**（2026-12-05）。
+   结论：大恒后端走 **Galaxy SDK 原生路线**，不启用 Aravis 备选方案。
+   策略：相机到货前，先把与设备无关的部分全部做完（HAL / 回放 / 配置 / 算法 / 判定 / 队列 / 日志），
+   到货后只需补一个 `DahengBackend : ICameraSource`（约 400 行）即可对接，其余代码零改动。
+   需向厂商索取：aarch64 Linux 版 SDK 包 + `libgxiapi.so` 的构建说明 + 触发/曝光/增益 API 文档。
+2. ~~**正点原子镜像 `/data` 分区实际大小与挂载点**~~ —— ✅ **已实测：`/userdata` 52G**，`/dev/root` 5.9G（剩 4.8G）。
+   留档与模型统一放 `/userdata`，够用。
 3. **板端是否交叉编译 OpenCV** —— 等 PC 端算法验证完成后再定，三条路线：交叉编译 / 自写 / PC 验证 + 板端自写 + 对拍。
 
 ## 复用清单（来自 rk3568-intrusion-detector）

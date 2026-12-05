@@ -24,6 +24,7 @@
 
 #include "capture/icamera_source.hpp"
 #include "capture/mock_backend.hpp"
+#include "capture/playback_backend.hpp"
 #include "common/block_queue.hpp"
 #include "common/frame.hpp"
 #include "common/log.hpp"
@@ -44,10 +45,12 @@ using pdi::Frame;
 using pdi::ICameraSource;
 using pdi::MockCameraSource;
 using pdi::PixelFormat;
+using pdi::PlaybackCameraSource;
 
 struct Options {
-    string backend = "mock";        // mock | v4l2
+    string backend = "mock";        // mock | v4l2 | playback
     string device = "/dev/video0";  // 仅 v4l2 使用
+    string source;                  // 仅 playback 使用：素材目录或单文件
     int frames = 120;
     int pool = 6;
     int queue = 3;
@@ -75,7 +78,14 @@ unique_ptr<ICameraSource> createCamera(const Options& options) {
         return nullptr;
 #endif
     }
-    PDI_LOGE("main", "未知后端: %s（可选 mock / v4l2）", options.backend.c_str());
+    if (options.backend == "playback") {
+        if (options.source.empty()) {
+            PDI_LOGE("main", "playback 后端需要 --source 指定素材目录（如 --source shots）");
+            return nullptr;
+        }
+        return make_unique<PlaybackCameraSource>(options.source, options.pool);
+    }
+    PDI_LOGE("main", "未知后端: %s（可选 mock / v4l2 / playback）", options.backend.c_str());
     return nullptr;
 }
 
@@ -109,12 +119,14 @@ PixelFormat parseFormat(const string& text) {
 
 void usage() {
     printf(
-        "用法: pdi_app [--backend mock|v4l2] [--device /dev/videoX]\n"
+        "用法: pdi_app [--backend mock|v4l2|playback] [--device /dev/videoX] [--source DIR]\n"
         "              [--frames N] [--fps F] [--size WxH] [--format gray|nv12|bgr]\n"
         "              [--pool N] [--queue N] [--dump N] [--warmup N] [--flip none|h|v|both] [--fast]\n"
         "\n"
         "  --backend  mock=合成帧（默认，无需相机） v4l2=真实摄像头（仅 Linux）\n"
-        "  --pool     驱动缓冲个数（v4l2）/ 模拟缓冲池大小（mock）\n"
+        "             playback=离线回放（把图片序列当真相机，链路与在线完全一致）\n"
+        "  --source   回放素材目录或单文件，支持 .pgm（P5 二进制）与 .nv12/.yuv\n"
+        "  --pool     驱动缓冲个数（v4l2）/ 模拟缓冲池大小（mock、playback）\n"
         "  --dump     把前 N 帧的亮度图写成 PGM，用于确认画面是否正常\n"
         "  --warmup   打开后先丢弃 N 帧再开始处理（ISP 自动曝光/白平衡需要几帧收敛）\n"
         "  --flip     图像翻转：模组倒装时用（h=左右 v=上下 both=180°）\n");
@@ -134,6 +146,8 @@ bool parseArgs(int argc, char** argv, Options* options) {
             options->backend = takeValue("--backend");
         } else if (name == "--device") {
             options->device = takeValue("--device");
+        } else if (name == "--source") {
+            options->source = takeValue("--source");
         } else if (name == "--frames") {
             options->frames = stoi(takeValue("--frames"));
         } else if (name == "--fps") {

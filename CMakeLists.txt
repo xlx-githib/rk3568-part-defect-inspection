@@ -24,10 +24,16 @@ add_library(pdi_core STATIC
     src/common/frame.cpp
     src/common/log.cpp
     src/capture/mock_backend.cpp
+    src/capture/playback_backend.cpp
     src/capture/icamera_source.cpp
 )
 target_include_directories(pdi_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(pdi_core PUBLIC Threads::Threads)
+
+# std::filesystem 在 GCC 8 上要单独链 libstdc++fs（Buildroot 老工具链常见）
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9.0)
+    target_link_libraries(pdi_core PUBLIC stdc++fs)
+endif()
 
 # V4L2 后端只在 Linux 上编译（板端）；Windows 下整段不参与构建
 if(UNIX AND NOT APPLE)
