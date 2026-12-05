@@ -22,7 +22,7 @@
       支持 P5 PGM 序列与裸 NV12/YUV 帧序列；板端回放 40 帧（15 帧素材循环）全部通过，
       回放输出与原始素材 **MD5 逐字节一致**，可复现性得到验证。用法：
       `./pdi_app --backend playback --source samples --frames 40 --fps 60`
-- [x] 配置（JSON 分节，`camera.type` / `camera.v4l2` / `camera.daheng`）—— **2026-12-06 PC 端实测通过**：手写递归下降 JSON 解析器（`src/common/json.*`，零第三方依赖，报错精确到行列）+ 强类型配置层（`src/common/config.*`）+ 样例配置 `config/pdi.json` + 文档 `docs/config.md`；优先级为 `配置文件 < 命令行 < PC 远程下发`，命令行全部用 `std::optional`，缺字段用默认值、字段类型错则拒绝启动
+- [x] 配置（JSON 分节，`camera.type` / `camera.v4l2` / `camera.daheng`）—— **2026-12-06 三端实测通过**：手写递归下降 JSON 解析器（`src/common/json.*`，零第三方依赖，报错精确到行列）+ 强类型配置层（`src/common/config.*`）+ 样例配置 `config/pdi.json` + 文档 `docs/config.md`；优先级为 `配置文件 < 命令行 < PC 远程下发`，命令行全部用 `std::optional`，缺字段用默认值、字段类型错则拒绝启动。PC(MSVC `/W4`) / VM(aarch64 GCC 10.3.0 `-Wall -Wextra`) 均零错误零警告，板端 9 组断言全过（脚本 `tools/dev/board_config_check.sh`）
 - [ ] PC 端 Qt 调试界面 + 板端最小 TCP JSON 协议（原板端 GUI 方案已废弃：1080p Qt+Weston 占满 4 核）
 - [x] `V4l2Backend`（OV13850 真帧，板端）—— **2026-12-05 板端实测通过**：1280x720 NV12，取帧 20/归还 30、峰值借出 5（池 6）、异常 0，图像质量与 `v4l2-ctl` 参考帧一致
 - [x] OpenCV 学习（用户已掌握基础）
