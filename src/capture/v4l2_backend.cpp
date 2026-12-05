@@ -344,20 +344,75 @@ bool V4l2Backend::probeCapability(int fd, bool use_mplane, string* error_message
         frame_size.pixel_format = fourcc;
         for (frame_size.index = 0; xioctl(fd, VIDIOC_ENUM_FRAMESIZES, &frame_size) == 0;
              ++frame_size.index) {
-            if (frame_size.type != V4L2_FRMSIZE_TYPE_DISCRETE) break;   // 步进式的不展开
-            const Resolution resolution{frame_size.discrete.width,
-                                        frame_size.discrete.height};
-            bool duplicated = false;
-            for (const auto& existing : caps.resolutions) {
-                if (existing.width == resolution.width &&
-                    existing.height == resolution.height) {
-                    duplicated = true;
-                    break;
+            // 摄像头常见两种上报方式：
+            //   DISCRETE —— 枚举出若干固定档位（1280x720 / 1920x1080 ...）
+            //   STEPWISE —— 只报 [min,max] + 步长（OV13850 就是这种）
+            // 后者不展开枚举，而是把上界与几个常用档位加进去，供界面下拉选择。
+            if (frame_size.type == V4L2_FRMSIZE_TYPE_DISCRETE) {
+                const Resolution resolution{frame_size.discrete.width,
+                                            frame_size.discrete.height};
+                bool duplicated = false;
+                for (const auto& existing : caps.resolutions) {
+                    if (existing.width == resolution.width &&
+                        existing.height == resolution.height) {
+                        duplicated = true;
+                        break;
+                    }
                 }
+                if (!duplicated && caps.resolutions.size() < 32) {
+                    caps.resolutions.push_back(resolution);
+                }
+                continue;
             }
-            if (!duplicated && caps.resolutions.size() < 32) {
-                caps.resolutions.push_back(resolution);
+            if (frame_size.type == V4L2_FRMSIZE_TYPE_STEPWISE ||
+                frame_size.type == V4L2_FRMSIZE_TYPE_CONTINUOUS) {
+                const uint32_t step_w = frame_size.stepwise.step_width;
+                const uint32_t step_h = frame_size.stepwise.step_height;
+                // 常用档位：能落在步长栅格上的才收
+                const uint32_t preferred[][2] = {{640, 480},   {1280, 720},
+                                                 {1280, 960},  {1600, 1200},
+                                                 {1920, 1080}, {1920, 1440},
+                                                 {2112, 1568}, {2592, 1944}};
+                for (const auto& candidate : preferred) {
+                    const uint32_t candidate_w = candidate[0];
+                    const uint32_t candidate_h = candidate[1];
+                    if (candidate_w < frame_size.stepwise.min_width ||
+                        candidate_w > frame_size.stepwise.max_width ||
+                        candidate_h < frame_size.stepwise.min_height ||
+                        candidate_h > frame_size.stepwise.max_height) {
+                        continue;
+                    }
+                    if (step_w > 1 && (candidate_w % step_w) != 0) continue;
+                    if (step_h > 1 && (candidate_h % step_h) != 0) continue;
+                    bool duplicated = false;
+                    for (const auto& existing : caps.resolutions) {
+                        if (existing.width == candidate_w &&
+                            existing.height == candidate_h) {
+                            duplicated = true;
+                            break;
+                        }
+                    }
+                    if (!duplicated && caps.resolutions.size() < 32) {
+                        caps.resolutions.push_back({candidate_w, candidate_h});
+                    }
+                }
+                // 上界一定可用，作为兜底档位
+                const Resolution upper{frame_size.stepwise.max_width,
+                                       frame_size.stepwise.max_height};
+                bool upper_duplicated = false;
+                for (const auto& existing : caps.resolutions) {
+                    if (existing.width == upper.width && existing.height == upper.height) {
+                        upper_duplicated = true;
+                        break;
+                    }
+                }
+                if (!upper_duplicated && caps.resolutions.size() < 32) {
+                    caps.resolutions.push_back(upper);
+                }
+                // 步进式只有一个条目，继续问下去只会重复，直接结束
+                break;
             }
+            break;
         }
     }
 
