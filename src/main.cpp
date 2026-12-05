@@ -114,6 +114,14 @@ AppConfig mergeOptions(const Options& options) {
         config.dump.count = *options.dump_frames;
         config.dump.enabled = *options.dump_frames > 0;
     }
+
+    // 合并完把「真正生效的值」打一遍。
+    // 配置文件加载时已经打过一次，但那只是文件里的值；命令行覆盖之后
+    // 到底是多少，只有这里打了才说得清楚。调参时看这一行就够了。
+    PDI_LOGI("main", "生效配置: backend=%s pool=%d queue=%d warmup=%d fps=%.1f",
+             config.camera.type.c_str(), config.camera.pool_size,
+             config.camera.queue_size, config.camera.warmup_frames,
+             config.camera.v4l2.fps);
     return config;
 }
 
