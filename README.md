@@ -57,6 +57,18 @@ docs/          架构、需求、源文件地图、开发日志、学习笔记
 | `docs/devlog/` | 每日真实进度与踩坑记录 |
 | `docs/source-map.md` | 关键文件与函数行号索引（待补） |
 
+## 4.1 开发链路（PC → VM → 板端）
+
+| 环节 | 在哪做 | 做什么 |
+|---|---|---|
+| 写代码 | PC VS Code | 提交、push |
+| 编译 | VM Ubuntu | `git pull` + `./build.sh`（交叉编译 aarch64） |
+| 部署 | VM | `./deploy.sh`（scp/rsync 到 `/userdata/pdi`） |
+| 运行/看日志 | 板端 | `./pdi_app ...`，或 `ssh board` 直接进板端 |
+
+`ssh board` 走的免密公钥已在板端 `/root/.ssh/authorized_keys`，日常改配置、看日志、杀进程用它最方便。
+**不建议**在板端跑 VS Code Server（Buildroot 无 HTTPS 下载能力、热点传输 150MB 易断、板端 4 GB RAM 也吃紧）。
+
 ## 5. 关联仓库
 
 - 前置项目（技术验证 / 代码复用来源）：`rk3568-intrusion-detector`
@@ -77,9 +89,13 @@ docs/          架构、需求、源文件地图、开发日志、学习笔记
 
 ## 7. 构建与运行
 
-纯 C++17，无第三方依赖。
+纯 C++17，无第三方依赖。**源码只在 PC / VM 用 git 同步，板端不写代码、不做编译**：
 
-Windows（VS2022 自带 CMake）：
+```
+PC (VS Code 写代码)  --git push-->  VM Ubuntu (pull + 交叉编译)  --scp/rsync-->  RK3568 (只运行)
+```
+
+### 7.1 PC 上（Windows，快速改代码 + 跑冒烟测试）
 
 ```
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -87,13 +103,42 @@ cmake --build build --config Release
 build\Release\pdi_app.exe --frames 90 --fps 30 --size 1280x720
 ```
 
-板端（aarch64）：
+### 7.2 VM 上（Ubuntu，交叉编译给板端）
+
+VM 里 clone 本仓库后（只需一次）：
 
 ```
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j4
-./build/pdi_app
+git clone https://github.com/xlx-githib/rk3568-part-defect-inspection.git
+cd rk3568-part-defect-inspection
 ```
+
+之后每次迭代：
+
+```
+git pull
+./build.sh              # 交叉编译 -> build-aarch64/pdi_app
+./build.sh host         # 可选：本机原生编译，在 Ubuntu 上直接跑冒烟测试
+./deploy.sh             # 上传到板端 /userdata/pdi 并试运行
+./deploy.sh -n          # 只上传不运行
+```
+
+`build.sh` 会自动使用 `cmake/toolchain-rk3568.cmake`，并在
+`$HOME/rk3568_linux_sdk/buildroot/output/rockchip_rk3568/host/bin/aarch64-buildroot-linux-gnu-g++`
+存在时优先用它；否则退回发行版 `aarch64-linux-gnu-g++`。
+可用 `CROSS_COMPILE=aarch64-xxx- ./build.sh` 或 `BOARD_SYSROOT=/path/staging ./build.sh` 覆盖。
+
+### 7.3 板端
+
+`./deploy.sh` 已经把二进制放到 `/userdata/pdi/`，板端只做：
+
+```
+cd /userdata/pdi && ./pdi_app --frames 60
+```
+
+> 板端 OpenSSH 是 8.8（Buildroot），新版 `scp` 会因 SFTP 协议协商失败返回 255，
+> 因此脚本用 `scp -O`（旧协议），板端装过 rsync 时优先用 rsync。
+> 无线路径走手机热点，大文件传输易断——二进制只有几百 KB，没问题；
+> 千万别把 VS Code Server（~150MB）往板端拷。
 
 `pdi_app` 目前是阶段 0 的冒烟测试：打印后端能力 → 验证帧所有权（复制共享、最后一个引用才归还）→ 跑生产者/队列/消费者流水线并断言「产出帧数 == 归还帧数」。
 

@@ -49,5 +49,22 @@ tools/board/*.rgb
 tools/board/*.ppm
 tools/board/*.png
 
+# ---- 板端调试产生的临时文件（脚本要保留，日志/探测结果不要入库）----
+tools/board/*.log
+tools/board/*.err
+tools/board/*.txt
+tools/board/probe*
+tools/board/s*.txt
+tools/board/ver*.txt
+tools/board/dl*.txt
+tools/board/key*.log
+# VS Code Server arm64 包 ~150MB，绝不入库（由 scripts/get_server.ps1 现下）
+tools/board/vscode-server*.tar.gz
+tools/board/*.tar.gz
+# 模板替换出来的中间脚本（含本机公钥，不入库）
+tools/board/*_filled.sh
+tools/dev/*_result.txt
+tools/dev/*.log
+
 # ---- 私有面试/求职笔记 ----
 _interview/
