@@ -1,5 +1,7 @@
 # ---- 构建产物 ----
 build/
+build-dev/
+build-pc/
 *.o
 *.a
 *.so

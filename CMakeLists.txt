@@ -23,6 +23,8 @@ find_package(Threads REQUIRED)
 add_library(pdi_core STATIC
     src/common/frame.cpp
     src/common/log.cpp
+    src/common/json.cpp
+    src/common/config.cpp
     src/capture/mock_backend.cpp
     src/capture/playback_backend.cpp
     src/capture/icamera_source.cpp
