@@ -65,6 +65,7 @@ tools/board/*.tar.gz
 tools/board/*_filled.sh
 tools/dev/*_result.txt
 tools/dev/*.log
+tools/dev/_*
 
 # ---- 私有面试/求职笔记 ----
 _interview/

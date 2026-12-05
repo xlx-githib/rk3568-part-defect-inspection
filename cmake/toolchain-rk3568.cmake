@@ -16,49 +16,52 @@ set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
 
 # ---- 1. 选定工具链前缀 ----------------------------------------------------
+# 优先用正点原子 SDK 的 Buildroot 工具链，它自带完整 sysroot；
+# 找不到才退回发行版交叉套件（需 apt install g++-aarch64-linux-gnu）。
 if(NOT DEFINED CROSS_COMPILE OR CROSS_COMPILE STREQUAL "")
-    if(EXISTS "$ENV{HOME}/rk3568_linux_sdk/buildroot/output/rockchip_rk3568/host/bin/aarch64-buildroot-linux-gnu-g++")
-        set(CROSS_COMPILE "aarch64-buildroot-linux-gnu-")
+    file(GLOB _br_gpp "$ENV{HOME}/rk3568_linux_sdk/buildroot/output/*/host/bin/aarch64-buildroot-linux-gnu-g++")
+    if(_br_gpp)
+        list(GET _br_gpp 0 _br_gpp_first)
+        get_filename_component(_br_bin "${_br_gpp_first}" DIRECTORY)
+        set(CROSS_COMPILE "${_br_bin}/aarch64-buildroot-linux-gnu-")
+        set(_USE_BR_TOOLCHAIN TRUE)
     else()
         set(CROSS_COMPILE "aarch64-linux-gnu-")
+        set(_USE_BR_TOOLCHAIN FALSE)
     endif()
 endif()
 
-find_program(CMAKE_C_COMPILER   NAMES ${CROSS_COMPILE}gcc REQUIRED)
-find_program(CMAKE_CXX_COMPILER NAMES ${CROSS_COMPILE}g++ REQUIRED)
-find_program(CMAKE_AR            NAMES ${CROSS_COMPILE}ar)
-find_program(CMAKE_RANLIB        NAMES ${CROSS_COMPILE}ranlib)
-find_program(CMAKE_STRIP         NAMES ${CROSS_COMPILE}strip)
+if(_USE_BR_TOOLCHAIN)
+    # 直接给绝对路径，绕开 PATH
+    set(CMAKE_C_COMPILER   "${CROSS_COMPILE}gcc")
+    set(CMAKE_CXX_COMPILER "${CROSS_COMPILE}g++")
+    find_program(CMAKE_AR     NAMES "${CROSS_COMPILE}ar")
+    find_program(CMAKE_RANLIB NAMES "${CROSS_COMPILE}ranlib")
+    find_program(CMAKE_STRIP  NAMES "${CROSS_COMPILE}strip")
+    # 关键：Buildroot 工具链自带的 sysroot 已经指向 target/usr，
+    # 再设 CMAKE_SYSROOT 会把它覆盖掉，导致找不到 libc 头文件。这里坚决不设。
+    message(STATUS "[toolchain] 使用 Buildroot 工具链（内置 sysroot）: ${CROSS_COMPILE}")
+else()
+    find_program(CMAKE_C_COMPILER   NAMES ${CROSS_COMPILE}gcc REQUIRED)
+    find_program(CMAKE_CXX_COMPILER NAMES ${CROSS_COMPILE}g++ REQUIRED)
+    find_program(CMAKE_AR            NAMES ${CROSS_COMPILE}ar)
+    find_program(CMAKE_RANLIB        NAMES ${CROSS_COMPILE}ranlib)
+    find_program(CMAKE_STRIP         NAMES ${CROSS_COMPILE}strip)
 
-# ---- 2. sysroot / staging ------------------------------------------------
-if(NOT DEFINED BOARD_SYSROOT OR BOARD_SYSROOT STREQUAL "")
-    set(_candidates
-        "$ENV{HOME}/rk3568_linux_sdk/buildroot/output/rockchip_rk3568/staging"
-        "$ENV{HOME}/rk3568_linux_sdk/buildroot/output/rockchip_rk3568/staging/usr"
-        "$ENV{HOME}/rk3568_linux_sdk/buildroot/output/rockchip_rk3568/target"
-        "/usr/aarch64-linux-gnu"
-    )
-    foreach(_c IN LISTS _candidates)
-        if(EXISTS "${_c}/usr/include" OR EXISTS "${_c}/include")
-            set(BOARD_SYSROOT "${_c}")
-            break()
+    # 发行版套件没有目标 libc，必须显式给 sysroot
+    if(NOT DEFINED BOARD_SYSROOT OR BOARD_SYSROOT STREQUAL "")
+        file(GLOB _staging_dirs "$ENV{HOME}/rk3568_linux_sdk/buildroot/output/*/staging")
+        if(_staging_dirs)
+            list(GET _staging_dirs 0 BOARD_SYSROOT)
         endif()
-    endforeach()
-endif()
-
-# 把 staging/usr 与 staging（buildroot 的两种常见布局）都试一遍，谁有头文件用谁
-if(BOARD_SYSROOT)
-    set(CMAKE_SYSROOT "${BOARD_SYSROOT}")
-    set(CMAKE_FIND_ROOT_PATH "${BOARD_SYSROOT}")
-    if(EXISTS "${BOARD_SYSROOT}/usr/include")
-        include_directories(SYSTEM "${BOARD_SYSROOT}/usr/include")
+    endif()
+    if(BOARD_SYSROOT AND EXISTS "${BOARD_SYSROOT}/usr/include")
+        set(CMAKE_SYSROOT "${BOARD_SYSROOT}")
+        set(CMAKE_FIND_ROOT_PATH "${BOARD_SYSROOT}")
         link_directories("${BOARD_SYSROOT}/usr/lib")
-    endif()
-    if(EXISTS "${BOARD_SYSROOT}/include" AND NOT BOARD_SYSROOT MATCHES "/usr$")
-        include_directories(SYSTEM "${BOARD_SYSROOT}/include")
-    endif()
-    if(EXISTS "${BOARD_SYSROOT}/lib")
-        link_directories("${BOARD_SYSROOT}/lib")
+        message(STATUS "[toolchain] 使用发行版交叉套件 + staging: ${BOARD_SYSROOT}")
+    else()
+        message(STATUS "[toolchain] 使用发行版交叉套件（无 staging）: ${CROSS_COMPILE}")
     endif()
 endif()
 
@@ -68,9 +71,5 @@ set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 
-# 板端自带 libstdc++/libgcc，静态链接 C++ 运行库可少一层部署依赖
 set(CMAKE_CXX_FLAGS_INIT "-O2 -Wall -Wextra")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-Wl,--as-needed")
-
-message(STATUS "[toolchain] CROSS_COMPILE = ${CROSS_COMPILE}")
-message(STATUS "[toolchain] BOARD_SYSROOT = ${BOARD_SYSROOT}")
