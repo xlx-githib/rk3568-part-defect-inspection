@@ -56,6 +56,7 @@ struct Options {
     uint32_t height = 720;
     PixelFormat format = PixelFormat::kGRAY8;
     int dump_frames = 0;            // >0 时把前 N 帧的灰度图存成 PGM
+    int warmup = 0;                 // 丢弃前 N 帧（ISP 自动曝光/白平衡收敛用）
     bool flip_horizontal = false;   // 模组倒装时开
     bool flip_vertical = false;
     bool consumer_fast = false;     // 默认让消费者慢一点，制造丢帧，观察 drop-oldest
@@ -110,11 +111,12 @@ void usage() {
     printf(
         "用法: pdi_app [--backend mock|v4l2] [--device /dev/videoX]\n"
         "              [--frames N] [--fps F] [--size WxH] [--format gray|nv12|bgr]\n"
-        "              [--pool N] [--queue N] [--dump N] [--flip none|h|v|both] [--fast]\n"
+        "              [--pool N] [--queue N] [--dump N] [--warmup N] [--flip none|h|v|both] [--fast]\n"
         "\n"
         "  --backend  mock=合成帧（默认，无需相机） v4l2=真实摄像头（仅 Linux）\n"
         "  --pool     驱动缓冲个数（v4l2）/ 模拟缓冲池大小（mock）\n"
         "  --dump     把前 N 帧的亮度图写成 PGM，用于确认画面是否正常\n"
+        "  --warmup   打开后先丢弃 N 帧再开始处理（ISP 自动曝光/白平衡需要几帧收敛）\n"
         "  --flip     图像翻转：模组倒装时用（h=左右 v=上下 both=180°）\n");
 }
 
@@ -149,6 +151,8 @@ bool parseArgs(int argc, char** argv, Options* options) {
             options->queue = stoi(takeValue("--queue"));
         } else if (name == "--dump") {
             options->dump_frames = stoi(takeValue("--dump"));
+        } else if (name == "--warmup") {
+            options->warmup = stoi(takeValue("--warmup"));
         } else if (name == "--flip") {
             const string value = takeValue("--flip");
             if (value == "none") {
@@ -299,6 +303,17 @@ int testPipeline(ICameraSource& camera, const Options& options) {
     }
 
     if (options.dump_frames > 0) ensureDumpDirectory();
+
+    // 预热：丢掉前 N 帧，等 ISP 自动曝光/白平衡收敛。
+    // 板端实测：STREAMON 后第 1 帧的 Y 上限只有 127（一半量程），
+    // 说明 AE 尚未收敛；跳过几帧后画面才正常。
+    if (options.warmup > 0) {
+        PDI_LOGI("test", "预热：丢弃前 %d 帧", options.warmup);
+        for (int index = 0; index < options.warmup; ++index) {
+            Frame discard;
+            if (!camera.getFrame(discard, 1000)) break;
+        }
+    }
 
     BlockQueue<Frame> frame_queue(static_cast<size_t>(options.queue));
     atomic<bool> still_producing{true};
